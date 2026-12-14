@@ -1525,6 +1525,11 @@ static inline uint16_t getThemeDefaultOffColor()
 }
 } // namespace
 
+// Panels with rounded corners: the whole UI is drawn smaller and centred, leaving this many pixels free on each side.
+#ifndef TFT_CORNER_INDENT
+#define TFT_CORNER_INDENT 0
+#endif
+
 TFTDisplay::TFTDisplay(uint8_t address, int sda, int scl, OLEDDISPLAY_GEOMETRY geometry, HW_I2C i2cBus)
 {
     LOG_DEBUG("TFTDisplay");
@@ -1551,9 +1556,9 @@ TFTDisplay::TFTDisplay(uint8_t address, int sda, int scl, OLEDDISPLAY_GEOMETRY g
     }
 
 #elif defined(SCREEN_ROTATE)
-    setGeometry(GEOMETRY_RAWMODE, TFT_HEIGHT, TFT_WIDTH);
+    setGeometry(GEOMETRY_RAWMODE, TFT_HEIGHT - 2 * TFT_CORNER_INDENT, TFT_WIDTH - 2 * TFT_CORNER_INDENT);
 #else
-    setGeometry(GEOMETRY_RAWMODE, TFT_WIDTH, TFT_HEIGHT);
+    setGeometry(GEOMETRY_RAWMODE, TFT_WIDTH - 2 * TFT_CORNER_INDENT, TFT_HEIGHT - 2 * TFT_CORNER_INDENT);
 #endif
 }
 
@@ -1691,9 +1696,10 @@ void TFTDisplay::display(bool fromBlank)
                 }
             }
 #if defined(USE_ARDUINO_GFX)
-            tft->draw16bitBeRGBBitmap(0, yStart, repaintChunkBuffer, displayWidth, rowsThisChunk);
+            tft->draw16bitBeRGBBitmap(TFT_CORNER_INDENT, yStart + TFT_CORNER_INDENT, repaintChunkBuffer, displayWidth,
+                                      rowsThisChunk);
 #else
-            tft->pushImage(0, yStart, displayWidth, rowsThisChunk, repaintChunkBuffer);
+            tft->pushImage(TFT_CORNER_INDENT, yStart + TFT_CORNER_INDENT, displayWidth, rowsThisChunk, repaintChunkBuffer);
 #endif
         }
 
@@ -1863,13 +1869,13 @@ void TFTDisplay::display(bool fromBlank)
 #endif
 
 #if defined(USE_ARDUINO_GFX)
-            tft->draw16bitBeRGBBitmap(x_FirstPixelUpdate, y, &linePixelBuffer[x_FirstPixelUpdate],
-                                      (x_LastPixelUpdate - x_FirstPixelUpdate + 1), 1);
+            tft->draw16bitBeRGBBitmap(x_FirstPixelUpdate + TFT_CORNER_INDENT, y + TFT_CORNER_INDENT,
+                                      &linePixelBuffer[x_FirstPixelUpdate], (x_LastPixelUpdate - x_FirstPixelUpdate + 1), 1);
 #else
             // Step 4: Send the changed pixels on this line to the screen as a single block transfer.
             // This function accepts pixel data MSB first so it can dump the memory straight out the SPI port.
-            tft->pushImage(x_FirstPixelUpdate, y + y_offset, (x_LastPixelUpdate - x_FirstPixelUpdate + 1), lines_updated,
-                           &linePixelBuffer[x_FirstPixelUpdate]);
+            tft->pushImage(x_FirstPixelUpdate + TFT_CORNER_INDENT, y + y_offset + TFT_CORNER_INDENT,
+                           (x_LastPixelUpdate - x_FirstPixelUpdate + 1), lines_updated, &linePixelBuffer[x_FirstPixelUpdate]);
 #endif
             somethingChanged = true;
         }
@@ -2149,7 +2155,11 @@ bool TFTDisplay::getTouch(int16_t *x, int16_t *y)
         return false;
     }
 #elif !defined(M5STACK) && !defined(USE_ARDUINO_GFX) && !defined(HELTEC_MESH_NODE_T096) && !defined(HELTEC_MESH_NODE_T1)
-    return tft->getTouch(x, y);
+    if (!tft->getTouch(x, y))
+        return false;
+    *x -= TFT_CORNER_INDENT;
+    *y -= TFT_CORNER_INDENT;
+    return true;
 #else
     return false;
 #endif

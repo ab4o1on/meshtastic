@@ -37,6 +37,7 @@
 #define SCREEN_ROTATE
 #define SCREEN_TRANSITION_FRAMERATE 5
 #define BRIGHTNESS_DEFAULT 130
+#define TFT_CORNER_INDENT 14 // the 1.69" panel has rounded corners
 // E22 400M30S/400M22S
 #define E22_DIO1 44
 #define E22_BUSY 43
