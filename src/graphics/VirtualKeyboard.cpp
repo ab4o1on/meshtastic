@@ -11,6 +11,31 @@
 namespace graphics
 {
 
+namespace
+{
+#ifdef OLED_UA
+bool englishLayout = false; // remembered until reboot
+#endif
+
+// Upper case for Latin and Ukrainian letters
+char16_t toUpperKey(char16_t c)
+{
+    if ((c >= u'a' && c <= u'z') || (c >= u'а' && c <= u'я'))
+        return c - 0x20;
+    if (c >= u'є' && c <= u'ї')
+        return c - 0x50;
+    return c == u'ґ' ? c - 1 : c;
+}
+
+// UTF-8 encoding of a key character, valid up to U+07FF, which covers every key
+std::string toUtf8(char16_t c)
+{
+    if (c < 0x80)
+        return std::string(1, (char)c);
+    return {(char)(0xC0 | (c >> 6)), (char)(0x80 | (c & 0x3F))};
+}
+} // namespace
+
 VirtualKeyboard::VirtualKeyboard() : cursorRow(0), cursorCol(0), lastActivityTime(millis())
 {
     initializeKeyboard();
@@ -24,10 +49,20 @@ VirtualKeyboard::~VirtualKeyboard() {}
 void VirtualKeyboard::initializeKeyboard()
 {
     // New 4 row, 11 column keyboard layout:
-    static const char LAYOUT[KEYBOARD_ROWS][KEYBOARD_COLS] = {{'1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\b'},
-                                                              {'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '\n'},
-                                                              {'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', ' '},
-                                                              {'z', 'x', 'c', 'v', 'b', 'n', 'm', '.', ',', '?', '\x1b'}};
+    static const char16_t LAYOUT[KEYBOARD_ROWS][KEYBOARD_COLS] = {{'1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\b'},
+                                                                  {'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '\n'},
+                                                                  {'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', ' '},
+                                                                  {'z', 'x', 'c', 'v', 'b', 'n', 'm', '.', ',', '?', '\x1b'}};
+
+#ifdef OLED_UA
+    static const char16_t LAYOUT_UA[KEYBOARD_ROWS][KEYBOARD_COLS] = {{u'й', u'ц', u'у', u'к', u'е', u'н', u'г', u'ш', u'щ', u'з', '\b'},
+                                                                     {u'х', u'ф', u'і', u'ї', u'в', u'а', u'п', u'р', u'о', u'л', '\n'},
+                                                                     {u'д', u'ж', u'є', u'я', u'ч', u'с', u'м', u'и', u'т', ';', ' '},
+                                                                     {u'ь', u'б', u'ю', u'ґ', '\'', '.', ',', '?', '!', '*', '\x1b'}};
+    const auto &layout = englishLayout ? LAYOUT : LAYOUT_UA;
+#else
+    const auto &layout = LAYOUT;
+#endif
 
     // Derive layout dimensions and assert they match the configured keyboard grid
     constexpr int LAYOUT_ROWS = (int)(sizeof(LAYOUT) / sizeof(LAYOUT[0]));
@@ -45,7 +80,7 @@ void VirtualKeyboard::initializeKeyboard()
     // Fill keyboard from the 2D layout
     for (int row = 0; row < LAYOUT_ROWS; row++) {
         for (int col = 0; col < LAYOUT_COLS; col++) {
-            char ch = LAYOUT[row][col];
+            char16_t ch = layout[row][col];
             // No empty slots in the simplified layout
 
             VirtualKeyType type = VK_CHAR;
@@ -58,6 +93,11 @@ void VirtualKeyboard::initializeKeyboard()
             } else if (ch == ' ') {
                 type = VK_SPACE;
             }
+
+#ifdef OLED_UA
+            if (row == 3 && col == 9)
+                type = VK_LANG; // replaces '?' in both layouts
+#endif
 
             // Make action keys wider to fit text while keeping the last column aligned
             uint8_t width = (type == VK_BACKSPACE || type == VK_ENTER || type == VK_SPACE) ? (KEY_WIDTH * 3) : KEY_WIDTH;
@@ -256,7 +296,9 @@ void VirtualKeyboard::drawInputArea(OLEDDisplay *display, int16_t offsetX, int16
             while (!remaining.empty()) {
                 int bestLen = 0;
                 for (int len = 1; len <= (int)remaining.size(); ++len) {
-                    int w = display->getStringWidth(remaining.substr(0, len).c_str());
+                    if ((remaining[len] & 0xC0) == 0x80)
+                        continue; // don't split a UTF-8 character
+                    int w = display->getStringWidth(remaining.c_str(), len, true);
                     if (w <= maxTextWidth)
                         bestLen = len;
                     else
@@ -301,7 +343,7 @@ void VirtualKeyboard::drawInputArea(OLEDDisplay *display, int16_t offsetX, int16
         for (int i = 0; i < linesToShow; ++i) {
             const std::string &chunk = lines[startIndex + i];
             display->drawString(textX, lineY, chunk.c_str());
-            caretX = textX + display->getStringWidth(chunk.c_str());
+            caretX = textX + display->getStringWidth(chunk.c_str(), chunk.length(), true);
             caretY = lineY;
             lineY += lineStep;
         }
@@ -328,27 +370,31 @@ void VirtualKeyboard::drawInputArea(OLEDDisplay *display, int16_t offsetX, int16
         }
     } else {
         std::string displayText = inputText;
-        int textW = display->getStringWidth(displayText.c_str());
+        int textW = display->getStringWidth(displayText.c_str(), displayText.length(), true);
         std::string scrolled = displayText;
         if (textW > maxTextWidth) {
             // Trim from the left until it fits
             while (textW > maxTextWidth && !scrolled.empty()) {
-                scrolled.erase(0, 1);
-                textW = display->getStringWidth(scrolled.c_str());
+                do
+                    scrolled.erase(0, 1);
+                while ((scrolled[0] & 0xC0) == 0x80);
+                textW = display->getStringWidth(scrolled.c_str(), scrolled.length(), true);
             }
             // Add leading ellipsis and ensure it still fits
             if (scrolled != displayText) {
                 scrolled = "..." + scrolled;
-                textW = display->getStringWidth(scrolled.c_str());
+                textW = display->getStringWidth(scrolled.c_str(), scrolled.length(), true);
                 // If adding ellipsis causes overflow, trim more after the ellipsis
                 while (textW > maxTextWidth && scrolled.size() > 3) {
-                    scrolled.erase(3, 1); // remove chars after the ellipsis
-                    textW = display->getStringWidth(scrolled.c_str());
+                    do
+                        scrolled.erase(3, 1); // remove chars after the ellipsis
+                    while ((scrolled[3] & 0xC0) == 0x80);
+                    textW = display->getStringWidth(scrolled.c_str(), scrolled.length(), true);
                 }
             }
         } else {
             // Keep textW in sync with what we draw
-            textW = display->getStringWidth(scrolled.c_str());
+            textW = display->getStringWidth(scrolled.c_str(), scrolled.length(), true);
         }
 
         int textY;
@@ -417,26 +463,27 @@ void VirtualKeyboard::drawKey(OLEDDisplay *display, const VirtualKey &key, bool 
     const int fontH = FONT_HEIGHT_SMALL;
     // Build label and metrics first
     std::string keyText;
-    if (key.type == VK_BACKSPACE || key.type == VK_ENTER || key.type == VK_SPACE || key.type == VK_ESC) {
+    if (key.type == VK_BACKSPACE || key.type == VK_ENTER || key.type == VK_SPACE || key.type == VK_ESC ||
+        key.type == VK_LANG) {
         // Keep literal text labels for the action keys on the rightmost column
         keyText = (key.type == VK_BACKSPACE) ? "BACK"
                   : (key.type == VK_ENTER)   ? "ENTER"
                   : (key.type == VK_SPACE)   ? "SPACE"
                   : (key.type == VK_ESC)     ? "ESC"
+#ifdef OLED_UA
+                  : (key.type == VK_LANG)    ? (englishLayout ? "UA" : "EN")
+#endif
                                              : "";
     } else {
-        char c = getCharForKey(key, false);
-        if (c >= 'a' && c <= 'z') {
-            c = c - 'a' + 'A';
-        }
-        keyText = (key.character == ' ' || key.character == '_') ? "_" : std::string(1, c);
+        char16_t c = toUpperKey(getCharForKey(key, false));
+        keyText = (key.character == ' ' || key.character == '_') ? "_" : toUtf8(c);
         // Show the common "/" pairing next to "?" like on a real keyboard
         if (key.type == VK_CHAR && key.character == '?') {
             keyText = "?/";
         }
     }
 
-    int textWidth = display->getStringWidth(keyText.c_str());
+    int textWidth = display->getStringWidth(keyText.c_str(), keyText.length(), true);
     // Label alignment
     // - Rightmost action column: right-align text with a small right padding (~2px) so it hugs screen edge neatly.
     // - Other keys: center horizontally; use ceil-style rounding to avoid appearing left-biased on odd widths.
@@ -512,20 +559,20 @@ void VirtualKeyboard::drawKey(OLEDDisplay *display, const VirtualKey &key, bool 
     display->drawString(textX, centeredTextY, keyText.c_str());
 }
 
-char VirtualKeyboard::getCharForKey(const VirtualKey &key, bool isLongPress)
+char16_t VirtualKeyboard::getCharForKey(const VirtualKey &key, bool isLongPress)
 {
     if (key.type != VK_CHAR) {
         return key.character;
     }
 
-    char c = key.character;
+    char16_t c = key.character;
 
     // Long-press: letters become uppercase; for "?" provide "/" like a typical keyboard
     if (isLongPress) {
-        if (c >= 'a' && c <= 'z') {
-            c = (char)(c - 'a' + 'A');
-        } else if (c == '?') {
+        if (c == '?') {
             c = '/';
+        } else {
+            c = toUpperKey(c);
         }
     }
 
@@ -627,6 +674,12 @@ void VirtualKeyboard::handlePress()
             callback("");
         }
         return;
+#ifdef OLED_UA
+    case VK_LANG:
+        englishLayout = !englishLayout;
+        initializeKeyboard();
+        break;
+#endif
     default:
         break;
     }
@@ -680,17 +733,20 @@ void VirtualKeyboard::handleLongPress()
     }
 }
 
-void VirtualKeyboard::insertCharacter(char c)
+void VirtualKeyboard::insertCharacter(char16_t c)
 {
     if (inputText.length() < 160) { // Reasonable text length limit
-        inputText += c;
+        inputText += toUtf8(c);
     }
 }
 
 void VirtualKeyboard::deleteCharacter()
 {
-    if (!inputText.empty()) {
+    while (!inputText.empty()) {
+        const char c = inputText.back();
         inputText.pop_back();
+        if ((c & 0xC0) != 0x80) // stop after removing the first byte of the character
+            break;
     }
 }
 

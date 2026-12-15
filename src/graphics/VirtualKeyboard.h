@@ -8,10 +8,10 @@
 namespace graphics
 {
 
-enum VirtualKeyType { VK_CHAR, VK_BACKSPACE, VK_ENTER, VK_SHIFT, VK_ESC, VK_SPACE };
+enum VirtualKeyType { VK_CHAR, VK_BACKSPACE, VK_ENTER, VK_SHIFT, VK_ESC, VK_SPACE, VK_LANG };
 
 struct VirtualKey {
-    char character;
+    char16_t character;
     VirtualKeyType type;
     uint8_t x;
     uint8_t y;
@@ -70,8 +70,8 @@ class VirtualKeyboard
     // Unified cursor movement helper
     void moveCursorDelta(int dRow, int dCol);
 
-    char getCharForKey(const VirtualKey &key, bool isLongPress = false);
-    void insertCharacter(char c);
+    char16_t getCharForKey(const VirtualKey &key, bool isLongPress = false);
+    void insertCharacter(char16_t c);
     void deleteCharacter();
     void submitText();
 };
